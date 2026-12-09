@@ -91,7 +91,7 @@ class BuildingOverlapChecker:
         Args:
             input_features: Path to input polygon feature class/layer
             output_features: Path for output overlap feature class
-            min_overlap_area: Override minimum overlap area (sq map units)
+            min_overlap_area: Override minimum overlap area (square meters)
             use_selected: Only process selected features
             
         Returns:
@@ -147,16 +147,13 @@ class BuildingOverlapChecker:
             working_fc = temp_projected
             spatial_ref = utm_sr
         
-        # Get unit conversion (should be 1.0 for projected)
-        units_to_meters = get_unit_conversion_factor(spatial_ref)
+        # Convert planar areas from the working CRS units to square meters.
+        area_to_m2 = get_unit_conversion_factor(spatial_ref) ** 2
         
         # Determine effective minimum area
         effective_min_area = min_overlap_area
         if effective_min_area is None:
             effective_min_area = self.config.min_overlap_area_m2
-        
-        # For projected CRS, units are already in meters
-        effective_min_area_map = effective_min_area
         
         self.messenger.info(f"Minimum overlap area: {format_area(effective_min_area)}")
         
@@ -198,7 +195,8 @@ class BuildingOverlapChecker:
         self.messenger.info("Detecting overlaps...")
         overlaps = self._find_overlaps(
             geometries,
-            effective_min_area_map
+            effective_min_area,
+            area_to_m2
         )
         
         # Write results (geometries need to be reprojected back if we projected)
@@ -230,9 +228,7 @@ class BuildingOverlapChecker:
                 "Duplicate overlaps": stats.get("duplicates", 0),
                 "Partial overlaps": stats.get("partials", 0),
                 "Sliver overlaps": stats.get("slivers", 0),
-                "Total overlap area": format_area(
-                    stats.get("total_area", 0) * (units_to_meters ** 2)
-                )
+                "Total overlap area": format_area(stats.get("total_area", 0))
             }
         )
         
@@ -285,12 +281,14 @@ class BuildingOverlapChecker:
     def _find_overlaps(
         self,
         geometries: Dict[int, arcpy.Geometry],
-        min_area: float
+        min_area_m2: float,
+        area_to_m2: float
     ) -> List[OverlapResult]:
         """
         Find all pairwise overlaps between geometries.
         
-        Uses spatial indexing to minimize comparisons.
+        Uses spatial indexing to minimize comparisons. The threshold and reported
+        areas are in square meters; ratios use native areas for both operands.
         """
         results = []
         
@@ -370,7 +368,8 @@ class BuildingOverlapChecker:
                     continue
                 
                 overlap_area = get_geometry_area(intersection)
-                if overlap_area < min_area:
+                overlap_area_m2 = overlap_area * area_to_m2
+                if overlap_area_m2 < min_area_m2:
                     continue
                 
                 # Calculate ratio
@@ -387,7 +386,7 @@ class BuildingOverlapChecker:
                     fid_a=fid_a,
                     fid_b=fid_b,
                     overlap_geometry=intersection,
-                    overlap_area=overlap_area,
+                    overlap_area=overlap_area_m2,
                     overlap_ratio=overlap_ratio,
                     overlap_type=overlap_type
                 ))
