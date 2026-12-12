@@ -182,6 +182,9 @@ class BuildingRoadConflictChecker:
             
             building_sr = utm_sr
         
+        # The working CRS supplies native units for planar buffers and areas.
+        meters_per_unit = get_unit_conversion_factor(building_sr)
+
         # Get effective parameters
         effective_buffer = buffer_distance or self.config.buffer_distance_m
         effective_min_area = min_conflict_area or self.config.min_overlap_area_m2
@@ -214,7 +217,8 @@ class BuildingRoadConflictChecker:
             buildings,
             roads,
             effective_buffer,
-            effective_min_area
+            effective_min_area,
+            meters_per_unit
         )
         
         # Write results
@@ -289,10 +293,13 @@ class BuildingRoadConflictChecker:
         self,
         buildings: Dict[int, arcpy.Geometry],
         roads: Dict[int, arcpy.Geometry],
-        buffer_distance: float,
-        min_area: float
+        buffer_distance_m: float,
+        min_area_m2: float,
+        meters_per_unit: float
     ) -> List[ConflictResult]:
-        """Find all building-road buffer conflicts using spatial indexing."""
+        """Find conflicts in a common working CRS and report metric measurements."""
+        buffer_distance_native = buffer_distance_m / meters_per_unit
+        area_to_m2 = meters_per_unit ** 2
         
         results = []
         
@@ -309,7 +316,7 @@ class BuildingRoadConflictChecker:
                 total_w += extent[2] - extent[0]
                 total_h += extent[3] - extent[1]
         avg_sz = max((total_w + total_h) / (2 * max(len(building_extents), 1)), 10.0)
-        cell_sz = max(avg_sz * 3, buffer_distance * 2)
+        cell_sz = max(avg_sz * 3, buffer_distance_native * 2)
         building_index = SpatialIndex(cell_size=cell_sz)
         
         for fid, geom in buildings.items():
@@ -325,7 +332,7 @@ class BuildingRoadConflictChecker:
         for road_fid, road_geom in roads.items():
             if not validate_line_geometry(road_geom):
                 continue
-            buffered = buffer_geometry(road_geom, buffer_distance)
+            buffered = buffer_geometry(road_geom, buffer_distance_native)
             if buffered is None:
                 continue
             bext = get_geometry_extent(buffered)
@@ -379,16 +386,16 @@ class BuildingRoadConflictChecker:
                 if intersection is None:
                     continue
                 
-                conflict_area = get_geometry_area(intersection)
-                if conflict_area < min_area:
+                conflict_area_m2 = get_geometry_area(intersection) * area_to_m2
+                if conflict_area_m2 < min_area_m2:
                     continue
                 
                 results.append(ConflictResult(
                     building_fid=building_fid,
                     road_fid=road_fid,
                     conflict_geometry=intersection,
-                    conflict_area=conflict_area,
-                    road_buffer_distance=buffer_distance
+                    conflict_area=conflict_area_m2,
+                    road_buffer_distance=buffer_distance_m
                 ))
         
         progress.finish()
