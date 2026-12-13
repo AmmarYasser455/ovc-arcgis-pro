@@ -18,7 +18,7 @@ PARENT_DIR = os.path.dirname(SCRIPT_DIR)
 if PARENT_DIR not in sys.path:
     sys.path.insert(0, PARENT_DIR)
 
-from core.config import OverlapConfig, OutputConfig, DEFAULT_OUTPUT_CONFIG
+from core.config import OverlapConfig, OutputConfig, DEFAULT_OUTPUT_CONFIG, DEFAULT_OVERLAP_CONFIG
 from core.geometry import (
     get_geometry_area,
     get_intersection_geometry,
@@ -226,6 +226,7 @@ class BuildingOverlapChecker:
             violations_found=overlap_count,
             additional_stats={
                 "Duplicate overlaps": stats.get("duplicates", 0),
+                "Contained footprints": stats.get("contained", 0),
                 "Partial overlaps": stats.get("partials", 0),
                 "Sliver overlaps": stats.get("slivers", 0),
                 "Total overlap area": format_area(stats.get("total_area", 0))
@@ -369,7 +370,7 @@ class BuildingOverlapChecker:
                 
                 overlap_area = get_geometry_area(intersection)
                 overlap_area_m2 = overlap_area * area_to_m2
-                if overlap_area_m2 < min_area_m2:
+                if overlap_area <= 0 or overlap_area_m2 < min_area_m2:
                     continue
                 
                 # Calculate ratio
@@ -379,7 +380,8 @@ class BuildingOverlapChecker:
                 overlap_type = classify_overlap(
                     overlap_ratio,
                     self.config.duplicate_ratio_min,
-                    self.config.partial_ratio_min
+                    self.config.partial_ratio_min,
+                    larger_ratio=overlap_area / max(area_a, area_b),
                 )
                 
                 results.append(OverlapResult(
@@ -461,6 +463,7 @@ class BuildingOverlapChecker:
         
         stats = {
             "duplicates": 0,
+            "contained": 0,
             "partials": 0,
             "slivers": 0,
             "total_area": 0.0
@@ -471,6 +474,8 @@ class BuildingOverlapChecker:
             
             if overlap.overlap_type == "DUPLICATE":
                 stats["duplicates"] += 1
+            elif overlap.overlap_type == "CONTAINED":
+                stats["contained"] += 1
             elif overlap.overlap_type == "PARTIAL":
                 stats["partials"] += 1
             else:
@@ -482,10 +487,10 @@ class BuildingOverlapChecker:
 def run_building_overlap_check(
     input_features: str,
     output_features: str,
-    min_overlap_area: float = 1.0,
+    min_overlap_area: float = DEFAULT_OVERLAP_CONFIG.min_overlap_area_m2,
     use_selected: bool = False,
-    duplicate_threshold: float = 0.90,
-    partial_threshold: float = 0.50
+    duplicate_threshold: float = DEFAULT_OVERLAP_CONFIG.duplicate_ratio_min,
+    partial_threshold: float = DEFAULT_OVERLAP_CONFIG.partial_ratio_min
 ) -> Tuple[int, Dict[str, int]]:
     """
     Convenience function to run building overlap check.

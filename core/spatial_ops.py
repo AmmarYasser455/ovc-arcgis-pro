@@ -11,6 +11,7 @@ import arcpy
 from typing import List, Dict, Tuple, Optional, Generator
 from dataclasses import dataclass
 
+from core.config import DEFAULT_OVERLAP_CONFIG
 from core.geometry import (
     get_geometry_area,
     get_intersection_geometry,
@@ -234,33 +235,29 @@ def extents_intersect(
 
 def classify_overlap(
     overlap_ratio: float,
-    duplicate_threshold: float = 0.90,
-    partial_threshold: float = 0.50
+    duplicate_threshold: float = DEFAULT_OVERLAP_CONFIG.duplicate_ratio_min,
+    partial_threshold: float = DEFAULT_OVERLAP_CONFIG.partial_ratio_min,
+    *,
+    larger_ratio: Optional[float] = None,
 ) -> str:
-    """
-    Classify an overlap based on the overlap ratio.
-    
-    Args:
-        overlap_ratio: Ratio of overlap area to smaller feature area
-        duplicate_threshold: Minimum ratio for duplicate classification
-        partial_threshold: Minimum ratio for partial classification
-        
-    Returns:
-        Classification string: "DUPLICATE", "PARTIAL", or "SLIVER"
+    """Classify the intersection share of each footprint like standalone OVC.
+
+    The first ratio is the share of the smaller footprint. For compatibility,
+    calls without the larger ratio assume equal shares.
     """
     if overlap_ratio >= duplicate_threshold:
-        return "DUPLICATE"
-    elif overlap_ratio >= partial_threshold:
+        share_large = overlap_ratio if larger_ratio is None else larger_ratio
+        return "DUPLICATE" if share_large >= duplicate_threshold else "CONTAINED"
+    if overlap_ratio >= partial_threshold:
         return "PARTIAL"
-    else:
-        return "SLIVER"
+    return "SLIVER"
 
 
 def find_pairwise_overlaps(
     features: Dict[int, arcpy.Geometry],
-    min_overlap_area: float = 1.0,
-    duplicate_threshold: float = 0.90,
-    partial_threshold: float = 0.50,
+    min_overlap_area: float = DEFAULT_OVERLAP_CONFIG.min_overlap_area_m2,
+    duplicate_threshold: float = DEFAULT_OVERLAP_CONFIG.duplicate_ratio_min,
+    partial_threshold: float = DEFAULT_OVERLAP_CONFIG.partial_ratio_min,
     progress_callback: Optional[callable] = None
 ) -> Generator[OverlapResult, None, None]:
     """
@@ -357,7 +354,7 @@ def find_pairwise_overlaps(
                 continue
             
             overlap_area = get_geometry_area(intersection)
-            if overlap_area < min_overlap_area:
+            if overlap_area <= 0 or overlap_area < min_overlap_area:
                 continue
             
             # Calculate ratio based on smaller feature
@@ -367,7 +364,8 @@ def find_pairwise_overlaps(
             overlap_type = classify_overlap(
                 overlap_ratio,
                 duplicate_threshold,
-                partial_threshold
+                partial_threshold,
+                larger_ratio=overlap_area / max(area_a, area_b),
             )
             
             yield OverlapResult(

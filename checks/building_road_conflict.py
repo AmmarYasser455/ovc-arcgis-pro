@@ -18,7 +18,7 @@ PARENT_DIR = os.path.dirname(SCRIPT_DIR)
 if PARENT_DIR not in sys.path:
     sys.path.insert(0, PARENT_DIR)
 
-from core.config import RoadConflictConfig
+from core.config import DEFAULT_ROAD_CONFLICT_CONFIG, RoadConflictConfig
 from core.geometry import (
     get_geometry_area,
     get_intersection_geometry,
@@ -480,7 +480,7 @@ def run_building_road_conflict_check(
     building_features: str,
     road_features: str,
     output_features: str,
-    buffer_distance: float = 5.0,
+    buffer_distance: float = DEFAULT_ROAD_CONFLICT_CONFIG.buffer_distance_m,
     min_conflict_area: float = 0.5
 ) -> Tuple[int, Dict[str, int]]:
     """

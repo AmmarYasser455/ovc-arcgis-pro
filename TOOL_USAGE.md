@@ -35,10 +35,10 @@ Detects overlapping polygons and classifies them by severity.
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | Input Features | Polygon Feature Layer | Building footprints or similar polygons |
-| Minimum Overlap Area | Double | Threshold in square meters (default: 1.0) |
+| Minimum Overlap Area | Double | Threshold in square meters (default: 0.5) |
 | Process Selected Only | Boolean | Check only selected features (optional) |
-| Duplicate Threshold | Double | Overlap ratio for duplicate classification (default: 0.90) |
-| Partial Threshold | Double | Overlap ratio for partial classification (default: 0.50) |
+| Duplicate Threshold | Double | Share cutoff for duplicate or contained (default: 0.98) |
+| Partial Threshold | Double | Smaller-footprint share cutoff for partial (default: 0.30) |
 | Output Feature Class | Feature Class | Location for output results |
 
 ### Supported Projections
@@ -56,16 +56,17 @@ Detects overlapping polygons and classifies them by severity.
 | SOURCE_FID_B | Long | Second overlapping feature ID |
 | OVERLAP_AREA_M2 | Double | Overlap area in square meters |
 | OVERLAP_RATIO | Double | Ratio of overlap to smaller feature |
-| OVERLAP_TYPE | Text | DUPLICATE, PARTIAL, or SLIVER |
+| OVERLAP_TYPE | Text | DUPLICATE, CONTAINED, PARTIAL, or SLIVER |
 | CHECK_TIME | Text | Timestamp of analysis |
 
 ### Classification Criteria
 
 | Type | Condition | Meaning |
 |------|-----------|---------|
-| DUPLICATE | Overlap ratio ≥ 90% | Near-complete overlap, likely duplicate features |
-| PARTIAL | Overlap ratio ≥ 50% | Significant overlap, possible digitization error |
-| SLIVER | Overlap ratio < 50% | Minor overlap, may be acceptable |
+| DUPLICATE | Intersection covers ≥98% of both footprints | Near-identical footprints |
+| CONTAINED | Intersection covers ≥98% of the smaller footprint only | Review containment before treating it as a duplicate |
+| PARTIAL | Otherwise, intersection covers ≥30% of the smaller footprint | Substantial partial overlap |
+| SLIVER | Otherwise, intersection covers <30% of the smaller footprint | Small relative overlap |
 
 ### Example Workflow
 
@@ -73,7 +74,7 @@ Detects overlapping polygons and classifies them by severity.
 1. Add building layer to map
 2. Open Building Overlap Checker tool
 3. Set Input Features = Buildings
-4. Set Minimum Overlap Area = 1.0 (ignore tiny slivers)
+4. Set Minimum Overlap Area = 0.5 (ignore tiny slivers)
 5. Set Output = Scratch.gdb\building_overlaps
 6. Click Run
 7. Review results in attribute table
@@ -92,7 +93,7 @@ Detects buildings that overlap with buffered road geometries.
 |-----------|------|-------------|
 | Building Features | Polygon Feature Layer | Building footprints |
 | Road Features | Polyline Feature Layer | Road centerlines |
-| Road Buffer Distance | Double | Buffer in meters (default: 5.0) |
+| Road Buffer Distance | Double | Buffer in meters (default: 1.0) |
 | Minimum Conflict Area | Double | Threshold in square meters (default: 0.5) |
 | Output Feature Class | Feature Class | Location for output results |
 
@@ -130,7 +131,7 @@ Detects buildings that overlap with buffered road geometries.
 2. Open Building-Road Conflict Checker tool
 3. Set Building Features = Buildings
 4. Set Road Features = Roads
-5. Set Buffer Distance = 5.0
+5. Set Buffer Distance = 1.0 (or your local review distance)
 6. Set Output = Scratch.gdb\road_conflicts
 7. Click Run
 8. Review results - buildings shown are within buffer zone
@@ -215,3 +216,14 @@ Both tools support background processing:
 ---
 
 *For technical details about the tool architecture, see [ARCHITECTURE.md](ARCHITECTURE.md).*
+
+## Reviewing highlighted results in ArcGIS Pro
+
+The building tools default to **Highlight Results in Active Map**. Overlap
+patches use red (duplicate), purple (contained), orange (partial), or yellow
+(sliver); building–road conflict patches use teal. The fill is transparent
+so the source footprints and basemap remain visible. Road QC tools emphasize
+the result endpoint, intersection point, or disconnected segment. Only output
+layers are styled; source layers, geometries, and the map extent are unchanged.
+Turn off the building tools' highlight option to keep ArcGIS Pro's normal
+output display behavior.
