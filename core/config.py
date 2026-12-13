@@ -15,11 +15,11 @@ class OverlapConfig:
     """Configuration for building overlap detection."""
     
     # Minimum area (sq meters) for an overlap to be considered a violation
-    min_overlap_area_m2: float = 1.0
+    min_overlap_area_m2: float = 0.5
     
     # Ratio thresholds for classification
-    duplicate_ratio_min: float = 0.90  # >= 90% overlap = duplicate
-    partial_ratio_min: float = 0.50    # >= 50% overlap = partial
+    duplicate_ratio_min: float = 0.98  # Both footprints: duplicate; smaller only: contained
+    partial_ratio_min: float = 0.30    # Share of the smaller footprint
     # Below partial_ratio_min = sliver
 
 
@@ -28,7 +28,7 @@ class RoadConflictConfig:
     """Configuration for building-road conflict detection."""
     
     # Buffer distance around roads (meters)
-    buffer_distance_m: float = 5.0
+    buffer_distance_m: float = 1.0
     
     # Minimum intersection area to flag as conflict
     min_overlap_area_m2: float = 0.5
@@ -66,6 +66,7 @@ class OutputConfig:
     type_duplicate: str = "DUPLICATE"
     type_partial: str = "PARTIAL"
     type_sliver: str = "SLIVER"
+    type_contained: str = "CONTAINED"
 
 
 # Default configuration instances

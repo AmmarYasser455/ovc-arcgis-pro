@@ -63,3 +63,28 @@ def test_overlap_threshold_and_output_are_square_meters(
         assert row[fields.index(checker.output_config.field_overlap_ratio)] == pytest.approx(
             native_area / 40
         )
+
+
+@pytest.mark.parametrize("size_a,size_b,area,threshold,expected", [
+    (120, 120, 40, None, "PARTIAL"),  # OVC walkthrough B5/B6.
+    (4, 100, 4, None, "CONTAINED"),
+    (100, 4, 4, None, "CONTAINED"),
+    (100, 100, 98, None, "DUPLICATE"),
+    (4, 4, 0.5, None, "SLIVER"),
+    (4, 4, 0.49, None, None),
+    (4, 4, 0, 0, None),  # Shared boundary is not an area overlap.
+])
+def test_ovc_parity_through_checker(size_a, size_b, area, threshold, expected):
+    checker = building_overlap.BuildingOverlapChecker()
+    a, b = polygon(0, 10, size_a), polygon(5, 15, size_b)
+    a.intersect = b.intersect = lambda other, dimension: polygon(5, 10, area)
+    floor = checker.config.min_overlap_area_m2 if threshold is None else threshold
+    results = checker._find_overlaps({1: a, 2: b}, floor, 1.0)
+    if expected is None:
+        assert not results
+    else:
+        [result] = results
+        assert result.overlap_type == expected
+        assert result.overlap_ratio == pytest.approx(area / min(size_a, size_b))
+        if expected == "CONTAINED":
+            assert checker._calculate_stats(results)["contained"] == 1

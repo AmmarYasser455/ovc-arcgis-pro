@@ -9,10 +9,10 @@ from core.spatial_ops import classify_overlap, extents_intersect
     "ratio, expected",
     [
         (1.0, "DUPLICATE"),
-        (0.90, "DUPLICATE"),
+        (0.98, "DUPLICATE"),
         (0.8999, "PARTIAL"),
         (0.50, "PARTIAL"),
-        (0.4999, "SLIVER"),
+        (0.2999, "SLIVER"),
         (0.0, "SLIVER"),
     ],
 )
@@ -42,3 +42,17 @@ def test_extents_intersect_touching_edges_count_as_intersecting():
 
 def test_extents_intersect_contained():
     assert extents_intersect((0, 0, 10, 10), (2, 2, 3, 3))
+
+
+
+@pytest.mark.parametrize("smaller,larger,label", [
+    (1.0, 1.0, "DUPLICATE"),
+    (0.98, 0.98, "DUPLICATE"),
+    (1.0, 0.04, "CONTAINED"),
+    (1.0, 0.979, "CONTAINED"),
+    (1 / 3, 1 / 3, "PARTIAL"),  # Public OVC GeoQA-to-OVC walkthrough B5/B6.
+    (0.30, 0.12, "PARTIAL"),
+    (0.2999, 0.12, "SLIVER"),
+])
+def test_classify_overlap_matches_ovc_classes(smaller, larger, label):
+    assert classify_overlap(smaller, larger_ratio=larger) == label

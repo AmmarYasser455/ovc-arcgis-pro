@@ -19,6 +19,20 @@ TOOLBOX_DIR = os.path.dirname(os.path.abspath(__file__))
 if TOOLBOX_DIR not in sys.path:
     sys.path.insert(0, TOOLBOX_DIR)
 
+from utils.result_symbology import show_result
+
+
+def _highlight_parameter():
+    parameter = arcpy.Parameter(
+        displayName="Highlight Results in Active Map",
+        name="highlight_results",
+        datatype="GPBoolean",
+        parameterType="Optional",
+        direction="Input",
+    )
+    parameter.value = True
+    return parameter
+
 
 # ─────────────────────────────────────────────────────────────────────
 # GeoQA Pre-Check  –  data-readiness gate powered by geoqa
@@ -162,15 +176,15 @@ class BuildingOverlapChecker(object):
     Building Overlap Checker Tool.
     
     Detects overlapping polygon features and classifies them by
-    severity (duplicate, partial, sliver).
+    type (duplicate, contained, partial, sliver).
     """
     
     def __init__(self):
         """Initialize the tool."""
         self.label = "Building Overlap Checker"
         self.description = (
-            "Detects overlapping polygon features and creates an output "
-            "feature class containing the overlap geometries with classification."
+            "Finds and classifies overlapping building footprints. "
+            "Highlights the exact overlap patches in the active map, without editing the input."
         )
         self.canRunInBackground = True
         self.category = "Building QC"
@@ -182,9 +196,12 @@ class BuildingOverlapChecker(object):
         Returns:
             List of arcpy.Parameter objects
         """
+        from core.config import OverlapConfig
+
+        defaults = OverlapConfig()
         # Parameter 0: Input Features
         param_input = arcpy.Parameter(
-            displayName="Input Features",
+            displayName="Building Footprints",
             name="input_features",
             datatype="GPFeatureLayer",
             parameterType="Required",
@@ -200,7 +217,7 @@ class BuildingOverlapChecker(object):
             parameterType="Required",
             direction="Input"
         )
-        param_min_area.value = 1.0
+        param_min_area.value = defaults.min_overlap_area_m2
         param_min_area.filter.type = "Range"
         param_min_area.filter.list = [0.0, 1000000.0]
         
@@ -216,14 +233,14 @@ class BuildingOverlapChecker(object):
         
         # Parameter 3: Duplicate Threshold
         param_dup_thresh = arcpy.Parameter(
-            displayName="Duplicate Threshold (overlap ratio)",
+            displayName="Duplicate / Contained Threshold (overlap ratio)",
             name="duplicate_threshold",
             datatype="GPDouble",
             parameterType="Optional",
             direction="Input",
             category="Advanced"
         )
-        param_dup_thresh.value = 0.90
+        param_dup_thresh.value = defaults.duplicate_ratio_min
         param_dup_thresh.filter.type = "Range"
         param_dup_thresh.filter.list = [0.5, 1.0]
         
@@ -236,13 +253,13 @@ class BuildingOverlapChecker(object):
             direction="Input",
             category="Advanced"
         )
-        param_partial_thresh.value = 0.50
+        param_partial_thresh.value = defaults.partial_ratio_min
         param_partial_thresh.filter.type = "Range"
         param_partial_thresh.filter.list = [0.1, 0.9]
         
         # Parameter 5: Output Feature Class
         param_output = arcpy.Parameter(
-            displayName="Output Feature Class",
+            displayName="Output Overlap Patches",
             name="output_features",
             datatype="DEFeatureClass",
             parameterType="Required",
@@ -265,7 +282,8 @@ class BuildingOverlapChecker(object):
             param_dup_thresh,
             param_partial_thresh,
             param_output,
-            param_count
+            param_count,
+            _highlight_parameter(),
         ]
     
     def isLicensed(self):
@@ -301,8 +319,8 @@ class BuildingOverlapChecker(object):
         # Validate duplicate threshold > partial threshold
         if parameters[3].value and parameters[4].value:
             if parameters[4].value >= parameters[3].value:
-                parameters[4].setWarningMessage(
-                    "Partial threshold should be less than duplicate threshold"
+                parameters[4].setErrorMessage(
+                    "Partial threshold must be less than the duplicate/contained threshold."
                 )
         
         # Check input has features
@@ -328,8 +346,6 @@ class BuildingOverlapChecker(object):
         input_features = parameters[0].valueAsText
         min_overlap_area = parameters[1].value
         use_selected = parameters[2].value or False
-        duplicate_threshold = parameters[3].value or 0.90
-        partial_threshold = parameters[4].value or 0.50
         output_features = parameters[5].valueAsText
         
         # GeoQA pre-check
@@ -341,11 +357,15 @@ class BuildingOverlapChecker(object):
         from checks.building_overlap import BuildingOverlapChecker as Checker
         from core.config import OverlapConfig
         
-        # Create configuration
+        # Explicit overrides are preserved; absent values follow the engine.
+        defaults = OverlapConfig()
         config = OverlapConfig(
-            min_overlap_area_m2=min_overlap_area,
-            duplicate_ratio_min=duplicate_threshold,
-            partial_ratio_min=partial_threshold
+            min_overlap_area_m2=(defaults.min_overlap_area_m2
+                                 if min_overlap_area is None else min_overlap_area),
+            duplicate_ratio_min=(defaults.duplicate_ratio_min
+                                 if parameters[3].value is None else parameters[3].value),
+            partial_ratio_min=(defaults.partial_ratio_min
+                               if parameters[4].value is None else parameters[4].value),
         )
         
         # Run the check
@@ -372,34 +392,9 @@ class BuildingOverlapChecker(object):
         return
     
     def postExecute(self, parameters):
-        """
-        Post-execution cleanup and actions.
-        
-        Called after execute completes.
-        """
-        # Optionally add output to current map
-        try:
-            output_fc = parameters[5].valueAsText
-            if arcpy.Exists(output_fc):
-                # Get current map
-                aprx = arcpy.mp.ArcGISProject("CURRENT")
-                active_map = aprx.activeMap
-                if active_map:
-                    # Check if not already added
-                    layer_exists = any(
-                        lyr.name == os.path.basename(output_fc)
-                        for lyr in active_map.listLayers()
-                    )
-                    if not layer_exists:
-                        active_map.addDataFromPath(output_fc)
-        except Exception:
-            # Silently handle errors in post-execute
-            pass
-        
-        return
+        if len(parameters) < 8 or parameters[7].value is not False:
+            show_result(parameters[5].valueAsText, "overlap")
 
-
-# Placeholder for future tools - Phase 2 & 3
 
 class BuildingRoadConflictChecker(object):
     """
@@ -448,7 +443,9 @@ class BuildingRoadConflictChecker(object):
             parameterType="Required",
             direction="Input"
         )
-        param_buffer.value = 5.0
+        from core.config import DEFAULT_ROAD_CONFLICT_CONFIG
+
+        param_buffer.value = DEFAULT_ROAD_CONFLICT_CONFIG.buffer_distance_m
         param_buffer.filter.type = "Range"
         param_buffer.filter.list = [0.1, 100.0]
         
@@ -466,7 +463,7 @@ class BuildingRoadConflictChecker(object):
         
         # Parameter 4: Output Feature Class
         param_output = arcpy.Parameter(
-            displayName="Output Feature Class",
+            displayName="Output Conflict Patches",
             name="output_features",
             datatype="DEFeatureClass",
             parameterType="Required",
@@ -488,7 +485,8 @@ class BuildingRoadConflictChecker(object):
             param_buffer,
             param_min_area,
             param_output,
-            param_count
+            param_count,
+            _highlight_parameter(),
         ]
     
     def isLicensed(self):
@@ -552,26 +550,9 @@ class BuildingRoadConflictChecker(object):
         return
     
     def postExecute(self, parameters):
-        try:
-            output_fc = parameters[4].valueAsText
-            if arcpy.Exists(output_fc):
-                aprx = arcpy.mp.ArcGISProject("CURRENT")
-                active_map = aprx.activeMap
-                if active_map:
-                    layer_exists = any(
-                        lyr.name == os.path.basename(output_fc)
-                        for lyr in active_map.listLayers()
-                    )
-                    if not layer_exists:
-                        active_map.addDataFromPath(output_fc)
-        except Exception:
-            pass
-        return
+        if len(parameters) < 7 or parameters[6].value is not False:
+            show_result(parameters[4].valueAsText, "CONFLICT")
 
-
-# ─────────────────────────────────────────────────────────────────────
-# ROAD QC  –  shared helpers (used by all three road tools)
-# ─────────────────────────────────────────────────────────────────────
 
 def _auto_project_roads(road_features):
     """
@@ -637,27 +618,6 @@ def _cleanup(path):
         except Exception:
             pass
 
-
-def _add_to_map(output_fc):
-    """Try to add a feature class to the active map."""
-    try:
-        if arcpy.Exists(output_fc):
-            aprx = arcpy.mp.ArcGISProject("CURRENT")
-            active_map = aprx.activeMap
-            if active_map:
-                layer_exists = any(
-                    lyr.name == os.path.basename(output_fc)
-                    for lyr in active_map.listLayers()
-                )
-                if not layer_exists:
-                    active_map.addDataFromPath(output_fc)
-    except Exception:
-        pass
-
-
-# ─────────────────────────────────────────────────────────────────────
-# Tool 3 – Road Dangle Checker  (O(n) spatial-hash)
-# ─────────────────────────────────────────────────────────────────────
 
 class RoadDangleChecker(object):
     """
@@ -820,7 +780,7 @@ class RoadDangleChecker(object):
         )
 
     def postExecute(self, parameters):
-        _add_to_map(parameters[2].valueAsText)
+        show_result(parameters[2].valueAsText, "DANGLE", "point")
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -976,7 +936,7 @@ class RoadDisconnectedChecker(object):
         )
 
     def postExecute(self, parameters):
-        _add_to_map(parameters[2].valueAsText)
+        show_result(parameters[2].valueAsText, "DISCONNECTED", "polyline")
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -1117,4 +1077,4 @@ class RoadSelfIntersectionChecker(object):
         )
 
     def postExecute(self, parameters):
-        _add_to_map(parameters[1].valueAsText)
+        show_result(parameters[1].valueAsText, "SELF_INTERSECTION", "point")

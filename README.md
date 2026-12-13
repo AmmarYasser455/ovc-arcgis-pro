@@ -21,7 +21,7 @@ OVC (Overlap Violation Checker) is a native ArcGIS Pro quality control toolbox d
 
 ## Key Features
 
-- **Building Overlap Detection** – Identifies overlapping polygons with classification (duplicate, partial, sliver)
+- **Building Overlap Detection** – Identifies overlapping polygons with classification (duplicate, contained, partial, sliver)
 - **Building-Road Conflict Detection** – Finds buildings that encroach on road buffers
 - **Road Dangle Detection** – O(n) spatial-hash endpoint matching (seconds, not hours)
 - **Road Disconnected Segment Detection** – Finds completely isolated road segments
@@ -68,11 +68,21 @@ OVC (Overlap Violation Checker) is a native ArcGIS Pro quality control toolbox d
 
 ### Cross-Repo Parity
 
-This ArcGIS Pro toolbox shares validation logic and thresholds with the
-[OVC open-source Python library](https://github.com/AmmarYasser455/ovc)
-(GeoPandas/Shapely). Both projects use the same overlap classification
-thresholds, UTM auto-projection strategy, and spatial index approach so
-that results are consistent regardless of which tool you run.
+The Building Overlap Checker uses the same default area floor and four
+classes as the [standalone OVC Python building QC pipeline](https://github.com/AmmarYasser455/ovc):
+0.5 m², 98% of both footprints for duplicates, 98% of the smaller footprint
+for containment, and 30% of the smaller footprint for partial overlaps.
+ArcGIS retains uppercase output labels and adds `CONTAINED`. In the
+[shared walkthrough](https://github.com/AmmarYasser455/ovc/blob/main/examples/geoqa-to-ovc/README.md),
+B5/B6 is a partial overlap, not a sliver.
+
+The road-conflict check also defaults to the pipeline's 1 m road buffer
+and 0.5 m² area floor. Use an explicit 5 m buffer to reproduce the previous
+ArcGIS default.
+
+This parity applies to those defaults and the building-overlap classes. ArcPy and
+Shapely use different geometry engines and preprocessing; the ArcGIS
+toolbox is not a port of every OVC desktop topology or gap check.
 
 ### GeoQA Integration
 
@@ -104,7 +114,7 @@ pip install -r requirements.txt
 
 1. Open the tool from the Geoprocessing pane
 2. Select your **building polygon layer** as input
-3. Set **minimum overlap area** threshold (default: 1.0 m²)
+3. Set **minimum overlap area** threshold (default: 0.5 m²)
 4. Specify an **output feature class** location
 5. Run the tool
 
@@ -112,7 +122,7 @@ pip install -r requirements.txt
 - `SOURCE_FID_A`, `SOURCE_FID_B` – Original feature IDs
 - `OVERLAP_AREA_M2` – Overlap area in square meters
 - `OVERLAP_RATIO` – Proportion of smaller feature covered
-- `OVERLAP_TYPE` – Classification (DUPLICATE, PARTIAL, SLIVER)
+- `OVERLAP_TYPE` – Classification (DUPLICATE, CONTAINED, PARTIAL, SLIVER)
 
 ![Building Overlap Checker Result](docs/images/build_ov.png)
 
@@ -120,7 +130,7 @@ pip install -r requirements.txt
 
 1. Select your **building layer** (polygons)
 2. Select your **road layer** (polylines)
-3. Set **buffer distance** around roads (default: 5.0 m)
+3. Set **buffer distance** around roads (default: 1.0 m)
 4. Specify an **output feature class** location
 5. Run the tool
 
