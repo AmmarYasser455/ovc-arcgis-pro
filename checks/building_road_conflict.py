@@ -128,18 +128,16 @@ class BuildingRoadConflictChecker:
         building_sr = get_spatial_reference(building_features)
         road_sr = get_spatial_reference(road_features)
         
-        # Check if they match
-        if building_sr.factoryCode != road_sr.factoryCode:
-            self.messenger.warning(
-                "Building and road layers have different coordinate systems. "
-                "Roads will be projected to match buildings."
-            )
+        if any(sr is None or sr.type not in ("Geographic", "Projected")
+               for sr in (building_sr, road_sr)):
+            raise ValueError("Buildings and roads must have known coordinate systems.")
         
         original_sr = building_sr
         working_buildings = building_features
         working_roads = road_features
         temp_buildings = None
         temp_roads = None
+        road_read_sr = None
         
         # Auto-reproject if geographic coordinates
         if not ensure_projected_crs(building_sr):
@@ -181,7 +179,22 @@ class BuildingRoadConflictChecker:
             working_roads = temp_roads
             
             building_sr = utm_sr
-        
+        elif road_sr != building_sr:
+            # The index and buffers use planar coordinates. Do not compare the
+            # roads' native numeric bounds against buildings in another CRS.
+            road_gcs = road_sr.GCS if road_sr.type == "Projected" else road_sr
+            building_gcs = building_sr.GCS
+            if (building_gcs is None or road_gcs is None
+                    or building_gcs.type != "Geographic" or road_gcs.type != "Geographic"
+                    or road_gcs != building_gcs):
+                raise ValueError(
+                    "Buildings and roads must use the same geographic coordinate system. "
+                    "Use ArcGIS Pro's Project tool to align the roads to the building "
+                    "coordinate system with an appropriate geographic transformation."
+                )
+            self.messenger.info("Reading roads in the building coordinate system.")
+            road_read_sr = building_sr
+
         # The working CRS supplies native units for planar buffers and areas.
         meters_per_unit = get_unit_conversion_factor(building_sr)
 
@@ -199,7 +212,11 @@ class BuildingRoadConflictChecker:
         
         # Read roads
         self.messenger.info("Reading road features...")
-        roads = read_geometries_to_dict(working_roads)
+        if road_read_sr is None:
+            roads = read_geometries_to_dict(working_roads)
+        else:
+            # Project inside the cursor so road IDs remain those of the input layer.
+            roads = read_geometries_to_dict(working_roads, spatial_reference=road_read_sr)
         self.messenger.info(f"Loaded {format_number(len(roads), 0)} roads")
         
         if len(buildings) == 0 or len(roads) == 0:

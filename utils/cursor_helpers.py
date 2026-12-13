@@ -120,7 +120,9 @@ def read_features_to_dict(
 
 def read_geometries_to_dict(
     feature_class: str,
-    where_clause: Optional[str] = None
+    where_clause: Optional[str] = None,
+    *,
+    spatial_reference: Optional[arcpy.SpatialReference] = None
 ) -> Dict[int, arcpy.Geometry]:
     """
     Read only geometries from a feature class into a dictionary.
@@ -131,6 +133,7 @@ def read_geometries_to_dict(
     Args:
         feature_class: Path to the feature class
         where_clause: Optional SQL where clause
+        spatial_reference: Optional coordinate system for returned geometries
         
     Returns:
         Dictionary mapping OID to geometry
@@ -143,7 +146,8 @@ def read_geometries_to_dict(
     with arcpy.da.SearchCursor(
         feature_class,
         fields,
-        where_clause=where_clause
+        where_clause=where_clause,
+        spatial_reference=spatial_reference
     ) as cursor:
         for row in cursor:
             oid = row[0]

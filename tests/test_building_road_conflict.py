@@ -1,5 +1,6 @@
 """Exercise building-road metric outputs with synthetic ArcPy substitutes."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -65,3 +66,92 @@ def test_building_road_conflicts_use_meters_and_square_meters(monkeypatch, meter
     assert all(row["BUFFER_DIST_M"] == 5.0 for row in rows)
     assert stats["buffer_distance"] == 5.0
     assert buffer.call_args.args[0] == pytest.approx(5.0 / meters_per_unit)
+
+
+@pytest.mark.parametrize("building_unit, road_unit", [(1, 1), (0.3048, 0.3048),
+                                                     (1, 0.3048), (0.3048, 1)])
+def test_checker_aligns_road_coordinates_before_buffering(monkeypatch, building_unit, road_unit):
+    """Simulate cursor projection between two grid definitions with the same origin and GCS."""
+    from utils import cursor_helpers
+
+    gcs = SimpleNamespace(type="Geographic", factoryCode=4269)
+
+    def spatial_ref(unit):
+        # Custom definitions both have factoryCode=0, but are not necessarily equal.
+        return SimpleNamespace(type="Projected", factoryCode=0, metersPerUnit=unit, GCS=gcs)
+
+    building_sr, road_sr = spatial_ref(building_unit), spatial_ref(road_unit)
+    spatial_refs = {"buildings": building_sr, "roads": road_sr}
+
+    def road_in(unit):
+        def buffer(distance):
+            return rectangle(300000 / unit, 60000 / unit - distance,
+                             300040 / unit, 60000 / unit + distance)
+        return SimpleNamespace(type="polyline", pointCount=2, length=40 / unit, buffer=buffer)
+
+    def search_cursor(feature_class, fields, *, where_clause=None, spatial_reference=None):
+        assert fields == ["OBJECTID", "SHAPE@"]
+        if feature_class == "buildings":
+            assert spatial_reference is None
+            return [
+                (17, rectangle(*(v / building_unit for v in (300010, 60002, 300012, 60004)))),
+                (23, rectangle(*(v / building_unit for v in (300020, 60007, 300022, 60009)))),
+            ]
+        assert spatial_reference is None or spatial_reference == building_sr
+        unit = spatial_reference.metersPerUnit if spatial_reference else road_unit
+        return [(99, road_in(unit)), (101, None)]
+
+    reader = MagicMock(side_effect=search_cursor)
+    insert_cursor = MagicMock()
+    monkeypatch.setattr(cursor_helpers, "get_oid_field", lambda _: "OBJECTID")
+    monkeypatch.setattr(cursor_helpers, "arcpy", SimpleNamespace(
+        da=SimpleNamespace(SearchCursor=lambda *a, **kw: nullcontext(reader(*a, **kw)))))
+    monkeypatch.setattr(module, "validate_feature_class", lambda *a, **kw: (True, ""))
+    monkeypatch.setattr(module, "get_spatial_reference", spatial_refs.__getitem__)
+    monkeypatch.setattr(module, "arcpy", SimpleNamespace(
+        da=SimpleNamespace(InsertCursor=insert_cursor)))
+
+    checker = module.BuildingRoadConflictChecker()
+    checker.messenger = MagicMock()
+    schema = MagicMock()
+    monkeypatch.setattr(checker, "_create_output_schema", schema)
+
+    count, _ = checker.check_conflicts("buildings", "roads", "out", 5.0, 0.5)
+
+    assert count == 1
+    schema.assert_called_once_with("out", building_sr)
+    cursor = insert_cursor.return_value.__enter__.return_value
+    fields = insert_cursor.call_args.args[1]
+    [row] = [dict(zip(fields, call.args[0])) for call in cursor.insertRow.call_args_list]
+    assert (row["BUILDING_FID"], row["ROAD_FID"]) == (17, 99)
+    assert row["CONFLICT_AREA_M2"] == pytest.approx(4)
+    assert row["BUFFER_DIST_M"] == 5
+    assert reader.call_args.kwargs.get("spatial_reference") == (
+        building_sr if building_unit != road_unit else None
+    )
+
+
+@pytest.mark.parametrize("road_type,gcs_code,message", [
+    ("Projected", 4326, "same geographic coordinate system"),
+    ("Unknown", 0, "known coordinate systems"),
+])
+def test_checker_rejects_unaligned_inputs_before_reading_or_writing(
+        monkeypatch, road_type, gcs_code, message):
+    building_sr = SimpleNamespace(type="Projected", factoryCode=0,
+                                  GCS=SimpleNamespace(type="Geographic", factoryCode=4269))
+    road_sr = SimpleNamespace(type=road_type, factoryCode=0,
+                              GCS=SimpleNamespace(type="Geographic", factoryCode=gcs_code))
+    monkeypatch.setattr(module, "validate_feature_class", lambda *a, **kw: (True, ""))
+    monkeypatch.setattr(module, "get_spatial_reference",
+                        {"buildings": building_sr, "roads": road_sr}.__getitem__)
+    reader = MagicMock()
+    monkeypatch.setattr(module, "read_geometries_to_dict", reader)
+    checker = module.BuildingRoadConflictChecker()
+    checker.messenger = MagicMock()
+    schema = MagicMock()
+    monkeypatch.setattr(checker, "_create_output_schema", schema)
+
+    with pytest.raises(ValueError, match=message):
+        checker.check_conflicts("buildings", "roads", "out")
+    reader.assert_not_called()
+    schema.assert_not_called()
