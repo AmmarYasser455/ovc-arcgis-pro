@@ -98,8 +98,9 @@ Detects buildings that overlap with buffered road geometries.
 
 ### Supported Projections
 
-- **Projected Coordinate Systems** – Buffer distance in native units
-- **Geographic Coordinate Systems** – Auto-projected to UTM; buffer in meters
+- **Projected building layers** – The tool reads roads in the building coordinate system before buffering when both layers have the same underlying geographic coordinate system. Otherwise, use ArcGIS Pro's Project tool with an appropriate geographic transformation to align the roads first.
+- **Geographic building layers** – The tool auto-projects both layers to UTM.
+- Both input layers must have a known coordinate system. Enter buffer distances in meters regardless of the layer's coordinate units.
 
 ### Output Schema
 
